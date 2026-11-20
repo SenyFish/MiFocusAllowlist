@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">小米专注白名单</string>
+    <string name="module_description">为小米设置 16.3.260120.00 的专注模式添加应用白名单。</string>
+</resources>
