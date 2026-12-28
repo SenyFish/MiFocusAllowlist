@@ -2,49 +2,52 @@ package io.onefish.mifocus
 
 import android.app.Activity
 import android.app.KeyguardManager
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.res.Resources
+import android.net.Uri
 import android.os.UserManager
 import android.util.Log
 import android.view.ContextThemeWrapper
 import android.view.View
 import android.view.ViewGroup
 import android.widget.RelativeLayout
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.util.function.Supplier
 import kotlin.math.roundToInt
@@ -52,208 +55,272 @@ import kotlin.math.roundToInt
 object FocusUi {
     private const val TITLE = "白名单应用"
     private const val TAG = "MiFocusAllowlist"
-    private const val BUTTON_TAG = "io.onefish.mifocus.entry"
+    private const val GRID_TAG = "io.onefish.mifocus.grid"
+    private const val PAGE_COLUMNS = 3
+    private const val PAGE_ROWS = 2
 
-    private val panelColors = darkColorScheme(
-        primary = Color(0xFF9FD4C8),
-        surface = Color(0xFF172022),
-        onSurface = Color(0xFFE2E9E8),
-        surfaceContainerHigh = Color(0xFF222D2F),
-        onSurfaceVariant = Color(0xFFBFCDCB),
+    private val labelShadow = Shadow(color = Color(0xCC000000), blurRadius = 6f)
+
+    private val shortcutColors = darkColorScheme(
+        onSurface = Color.White,
+        onSurfaceVariant = Color(0xFFE9E9E9),
     )
 
     @JvmStatic
-    fun addButton(activity: Activity, camera: View?, selected: Supplier<Set<String>>) {
-        val row = camera?.parent as? RelativeLayout ?: return
-        val root = row.parent as? RelativeLayout ?: return
-        if (row.findViewWithTag<View>(BUTTON_TAG) != null) return
-        val cameraParams = camera.layoutParams as? RelativeLayout.LayoutParams ?: return
+    fun attach(
+        activity: Activity,
+        summary: View,
+        camera: View,
+        emergencyPhone: View,
+        phoneShortcut: Boolean,
+        selected: Supplier<Set<String>>,
+    ) {
+        val row = camera.parent as RelativeLayout
+        val root = row.parent as RelativeLayout
+        if (root.findViewWithTag<View>(GRID_TAG) != null) return
 
-        val controls = CountdownControls(activity, root, row, selected)
-        val button = FocusComposeHost(controls.moduleContext) {
-            MaterialTheme(colorScheme = panelColors) {
-                IconButton(onClick = controls::toggle, modifier = Modifier.fillMaxSize()) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_allowlist),
-                        contentDescription = TITLE,
-                        tint = Color.White,
-                    )
+        val resourcesContext = activity.createPackageContext(Allowlist.MODULE, 0)
+        // Compose uses the activity's window and callbacks with the module's resource IDs.
+        val moduleContext = object : ContextThemeWrapper(activity, resourcesContext.theme) {
+            override fun getResources(): Resources = resourcesContext.resources
+        }
+        val controls = CountdownShortcuts(activity, selected)
+        if (phoneShortcut && emergencyPhone.visibility == View.VISIBLE) {
+            val cameraParams = camera.layoutParams as RelativeLayout.LayoutParams
+            val phone = FocusComposeHost(moduleContext) {
+                MaterialTheme(colorScheme = shortcutColors) {
+                    IconButton(onClick = controls::dial, modifier = Modifier.fillMaxSize()) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_focus_phone),
+                            contentDescription = "电话",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
+            }.apply { tag = "io.onefish.mifocus.phone" }
+            val phonePlacement = RelativeLayout.LayoutParams(cameraParams.width, cameraParams.height).apply {
+                addRule(RelativeLayout.ALIGN_PARENT_START)
+                addRule(RelativeLayout.CENTER_VERTICAL)
+                marginStart = cameraParams.marginEnd
+            }
+            row.addView(phone, phonePlacement)
+        }
+
+        val entries = controls.currentEntries()
+        val grid = FocusComposeHost(moduleContext) {
+            MaterialTheme(colorScheme = shortcutColors) {
+                CountdownGrid(entries, controls.message, controls::open)
             }
         }.apply {
-            tag = BUTTON_TAG
+            tag = GRID_TAG
         }
-        val placement = RelativeLayout.LayoutParams(cameraParams.width, cameraParams.height).apply {
-            addRule(RelativeLayout.ALIGN_PARENT_START)
-            addRule(RelativeLayout.CENTER_VERTICAL)
-            marginStart = cameraParams.marginEnd
+
+        if (row.id == View.NO_ID) row.id = View.generateViewId()
+        val density = activity.resources.displayMetrics.density
+        val placement = RelativeLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply {
+            addRule(RelativeLayout.BELOW, summary.id)
+            addRule(RelativeLayout.ABOVE, row.id)
+            marginStart = (16 * density).roundToInt()
+            marginEnd = marginStart
+            topMargin = (8 * density).roundToInt()
+            bottomMargin = (16 * density).roundToInt()
         }
-        row.addView(button, placement)
+        root.addView(grid, placement)
     }
 
-    private class CountdownControls(
+    private class CountdownShortcuts(
         private val activity: Activity,
-        private val root: RelativeLayout,
-        private val row: View,
         private val selected: Supplier<Set<String>>,
     ) {
-        val moduleContext: Context =
-            activity.createPackageContext(Allowlist.MODULE, 0).let { resourcesContext ->
-                // Compose uses the activity's window and callbacks with the module's resource IDs.
-                object : ContextThemeWrapper(activity, resourcesContext.theme) {
-                    override fun getResources(): Resources = resourcesContext.resources
-                }
-            }
-        private var panel: View? = null
-        private var message by mutableStateOf<String?>(null)
+        var message by mutableStateOf<String?>(null)
+            private set
 
-        fun toggle() {
-            if (panel != null) {
-                close()
-                return
-            }
-
-            message = null
-            val entries = currentEntries()
-            val density = activity.resources.displayMetrics.density
-            val listHeight = (row.top / density - 110f).coerceIn(56f, 280f).dp
-            val panelView = FocusComposeHost(moduleContext) {
-                MaterialTheme(colorScheme = panelColors) {
-                    CountdownPanel(entries, message, listHeight, ::close, ::open)
-                }
-            }
-
-            if (row.id == View.NO_ID) row.id = View.generateViewId()
-            val margin = maxOf((16 * density).roundToInt(), (root.width - (480 * density).roundToInt()) / 2)
-            val placement = RelativeLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                addRule(RelativeLayout.ABOVE, row.id)
-                marginStart = margin
-                marginEnd = margin
-                bottomMargin = (12 * density).roundToInt()
-            }
-            panel = panelView
-            root.addView(panelView, placement)
-        }
-
-        private fun currentEntries(): List<Allowlist.Entry> {
+        fun currentEntries(): List<Allowlist.Entry> {
             try {
                 if (!Allowlist.isActive(activity)) {
                     message = "本轮专注已结束"
                     return emptyList()
                 }
 
-                val entries = Allowlist.launchable(activity, selected.get())
-                if (entries.isEmpty()) {
-                    message = "没有可打开的白名单应用。计时结束后可在模块首页设置。"
+                val packages = selected.get()
+                val entries = Allowlist.launchable(activity, packages)
+                if (packages.isNotEmpty() && entries.isEmpty()) {
+                    message = "白名单中的应用当前不可启动。"
                 }
                 return entries
             } catch (error: RuntimeException) {
                 Log.w(TAG, "无法读取白名单应用", error)
-                message = "暂时无法读取白名单应用，请关闭后重试。"
+                message = "无法读取白名单应用。"
                 return emptyList()
             }
         }
 
-        private fun close() {
-            val current = panel ?: return
-            panel = null
-            root.removeView(current)
+        fun open(entry: Allowlist.Entry) = afterUnlock {
+            if (Allowlist.isActive(activity) && entry.pkg in selected.get()) {
+                launch(Intent(entry.launch), "无法打开该应用。")
+            } else {
+                message = "当前无法打开此白名单应用。"
+            }
         }
 
-        private fun open(entry: Allowlist.Entry) {
-            val current = panel ?: return
+        fun dial() = afterUnlock {
+            val dialer = Allowlist.defaultDialer(activity)
+            if (dialer == null) {
+                message = "设备未设置默认电话应用。"
+            } else {
+                val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:")).setPackage(dialer)
+                launch(intent, "无法打开默认电话应用。")
+            }
+        }
+
+        private fun afterUnlock(action: () -> Unit) {
+            val open = {
+                if (!activity.isFinishing && !activity.isDestroyed) {
+                    val users = activity.getSystemService(UserManager::class.java)
+                    if (users?.isUserUnlocked == false) {
+                        message = "请先解锁屏幕再打开应用。"
+                    } else {
+                        action()
+                    }
+                }
+            }
             val keyguard = activity.getSystemService(KeyguardManager::class.java)
             if (keyguard != null && keyguard.isKeyguardLocked) {
                 keyguard.requestDismissKeyguard(activity, object : KeyguardManager.KeyguardDismissCallback() {
-                    override fun onDismissSucceeded() {
-                        launch(entry, current)
-                    }
+                    override fun onDismissSucceeded() = open()
 
                     override fun onDismissError() {
-                        if (panel === current) message = "请先解锁屏幕再打开应用。"
+                        message = "请先解锁屏幕再打开应用。"
                     }
                 })
-                return
+            } else {
+                open()
             }
-            launch(entry, current)
         }
 
-        private fun launch(entry: Allowlist.Entry, current: View) {
-            if (activity.isFinishing || activity.isDestroyed || panel !== current) return
-
-            val users = activity.getSystemService(UserManager::class.java)
-            if (users?.isUserUnlocked == false) {
-                message = "请先解锁屏幕再打开应用。"
-                return
-            }
-
+        private fun launch(intent: Intent, errorMessage: String) {
             try {
-                if (!Allowlist.isActive(activity) || entry.pkg !in selected.get()) {
-                    message = "当前无法打开此白名单应用。"
-                    return
-                }
-                activity.startActivity(Intent(entry.launch))
-                close()
-            } catch (_: ActivityNotFoundException) {
-                message = "无法打开该应用。"
-            } catch (_: SecurityException) {
-                message = "无法打开该应用。"
+                activity.startActivity(intent)
+                message = null
             } catch (error: RuntimeException) {
-                Log.w(TAG, "启动白名单应用失败", error)
-                message = "暂时无法打开该应用，请重试。"
+                Log.w(TAG, errorMessage, error)
+                message = errorMessage
             }
         }
     }
 
     @Composable
-    private fun CountdownPanel(
+    private fun CountdownGrid(
         entries: List<Allowlist.Entry>,
         message: String?,
-        listHeight: Dp,
-        onClose: () -> Unit,
         onOpen: (Allowlist.Entry) -> Unit,
     ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth().semantics { paneTitle = TITLE },
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shape = MaterialTheme.shapes.large,
+        LazyColumn(
+            modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth().heightIn(max = 360.dp)
+                .semantics { paneTitle = TITLE },
+            contentPadding = PaddingValues(vertical = 4.dp),
         ) {
-            Column(Modifier.padding(top = 4.dp, bottom = 8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = TITLE,
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f).semantics { heading() },
-                    )
-                    TextButton(onClick = onClose) { Text("关闭") }
-                }
-                if (message != null) {
+            if (message != null) {
+                item(key = "message", contentType = "message") {
                     Text(
                         text = message,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
                             .semantics { liveRegion = LiveRegionMode.Polite },
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyMedium.copy(shadow = labelShadow),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
                     )
                 }
-                if (entries.isNotEmpty()) {
-                    LazyColumn(Modifier.heightIn(max = listHeight)) {
-                        items(entries, key = { it.pkg }) { entry ->
-                            ListItem(
-                                headlineContent = {
-                                    Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                },
-                                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                                modifier = Modifier.clickable { onOpen(entry) },
-                            )
+            }
+            if (entries.isNotEmpty()) {
+                item(key = "shortcuts", contentType = "shortcuts") {
+                    AppPages(entries, onOpen)
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun AppPages(entries: List<Allowlist.Entry>, onOpen: (Allowlist.Entry) -> Unit) {
+        val pages = remember(entries) { entries.chunked(PAGE_COLUMNS).chunked(PAGE_ROWS) }
+        val pager = rememberPagerState { pages.size }
+        val icons = rememberAppIconLoader(56.dp)
+
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            HorizontalPager(
+                state = pager,
+                modifier = Modifier.fillMaxWidth(),
+                pageSpacing = 12.dp,
+                verticalAlignment = Alignment.Top,
+            ) { page ->
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    for (row in pages[page]) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            for (entry in row) {
+                                key(entry.pkg) {
+                                    AppShortcut(entry, Modifier.weight(1f), icons, onOpen)
+                                }
+                            }
+                            repeat(PAGE_COLUMNS - row.size) {
+                                Spacer(Modifier.weight(1f))
+                            }
                         }
                     }
                 }
+            }
+
+            if (pages.size > 1) {
+                Text(
+                    text = "第 " + (pager.currentPage + 1) + " / " + pages.size + " 页",
+                    modifier = Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    style = MaterialTheme.typography.labelSmall.copy(shadow = labelShadow),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+
+    @Composable
+    private fun AppShortcut(
+        entry: Allowlist.Entry,
+        modifier: Modifier,
+        icons: AppIconLoader,
+        onOpen: (Allowlist.Entry) -> Unit,
+    ) {
+        Surface(
+            modifier = modifier,
+            onClick = { onOpen(entry) },
+            shape = MaterialTheme.shapes.medium,
+            color = Color.Transparent,
+            contentColor = Color.White,
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                AppIcon(entry, icons)
+                Text(
+                    text = entry.name,
+                    style = MaterialTheme.typography.labelMedium.copy(shadow = labelShadow),
+                    color = Color.White,
+                    minLines = 2,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
             }
         }
     }

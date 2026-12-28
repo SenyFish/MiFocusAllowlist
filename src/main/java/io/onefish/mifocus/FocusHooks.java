@@ -10,12 +10,17 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Resources;
 import android.os.Binder;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.Editable;
 import android.util.Log;
+import android.view.View;
+import android.widget.TextView;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
@@ -70,10 +75,11 @@ public final class FocusHooks extends XposedModule {
                 return;
             }
             install(context, loader);
+            installCustomDuration(loader);
             log(Log.INFO, TAG, "已加载小米设置 " + VERSION_NAME);
         } catch (PackageManager.NameNotFoundException | ReflectiveOperationException
                 | RuntimeException | LinkageError error) {
-            log(Log.ERROR, TAG, "无法安装白名单，请核对目标版本", error);
+            log(Log.ERROR, TAG, "无法安装专注模式扩展，请核对目标版本", error);
         }
     }
 
@@ -81,13 +87,11 @@ public final class FocusHooks extends XposedModule {
         Class<?> monitor = Class.forName(
                 ROOT + "focusmode.service.FocusModeForeBackGroundMonitorService", false, loader);
         Class<?> activity = Class.forName(ROOT + "focusmode.FocusModeActivityBase", false, loader);
-        Class<?> settings = Class.forName(Allowlist.FOCUS_SETTINGS, false, loader);
         Class<?> utils = Class.forName("ld.c", false, loader);
 
         Method checkForeground = monitor.getDeclaredMethod("a", monitor, String.class);
         Method finishSession = utils.getDeclaredMethod("f", Context.class);
         Method countdownCreate = activity.getDeclaredMethod("onCreate", Bundle.class);
-        Method settingsCreate = settings.getDeclaredMethod("onCreate", Bundle.class);
         if (!Modifier.isStatic(checkForeground.getModifiers())
                 || !Modifier.isStatic(finishSession.getModifiers())
                 || checkForeground.getReturnType() != void.class
@@ -108,12 +112,23 @@ public final class FocusHooks extends XposedModule {
         hook(countdownCreate).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
             Object result = chain.proceed();
             Activity countdown = (Activity) chain.getThisObject();
-            int cameraId = countdown.getResources().getIdentifier(
-                    "id_take_photo", "id", Allowlist.TARGET);
-            FocusUi.addButton(countdown, countdown.findViewById(cameraId),
-                    () -> readPackages(countdown));
+            Resources resources = countdown.getResources();
+            int summaryId = resources.getIdentifier("id_focus_mode_summary", "id", Allowlist.TARGET);
+            int cameraId = resources.getIdentifier("id_take_photo", "id", Allowlist.TARGET);
+            int phoneId = resources.getIdentifier("id_call_phone", "id", Allowlist.TARGET);
+            FocusUi.attach(countdown, countdown.requireViewById(summaryId),
+                    countdown.requireViewById(cameraId), countdown.requireViewById(phoneId),
+                    isOptionEnabled(Allowlist.PHONE_SHORTCUT), () -> readPackages(countdown));
             return result;
         });
+        if (!BuildConfig.LSPOSED_REPO) {
+            installLegacyImport(loader);
+        }
+    }
+
+    private void installLegacyImport(ClassLoader loader) throws ReflectiveOperationException {
+        Class<?> settings = Class.forName(Allowlist.FOCUS_SETTINGS, false, loader);
+        Method settingsCreate = settings.getDeclaredMethod("onCreate", Bundle.class);
         hook(settingsCreate).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
             Object result = chain.proceed();
             Activity host = (Activity) chain.getThisObject();
@@ -130,6 +145,38 @@ public final class FocusHooks extends XposedModule {
         });
     }
 
+    private void installCustomDuration(ClassLoader loader) throws ReflectiveOperationException {
+        Class<?> settings = Class.forName(ROOT + "focusmode.FocusSettingsFragment", false, loader);
+        Class<?> validator = Class.forName("bl.c", false, loader);
+        Class<?> strings = Class.forName("m9.c0", false, loader);
+        Method showInput = settings.getDeclaredMethod("K", String.class);
+        Method validMinutes = validator.getDeclaredMethod("t", String.class);
+        Field inputField = settings.getField("G");
+        Field errorField = settings.getField("H");
+        int rangeString = strings.getField("focus_mode_timer_pick_dialog_summary").getInt(null);
+
+        // Both callers may have inlined the original validator.
+        Method watcher = Class.forName("androidx.appcompat.widget.p2", false, loader)
+                .getDeclaredMethod("afterTextChanged", Editable.class);
+        Method save = Class.forName("gd.o", false, loader)
+                .getDeclaredMethod("onClick", View.class);
+        if (!deoptimize(watcher) || !deoptimize(save)) {
+            throw new IllegalStateException("无法取消原厂时长校验调用点的编译优化");
+        }
+        hook(validMinutes).setExceptionMode(ExceptionMode.PASSTHROUGH).intercept(chain ->
+                isOptionEnabled(Allowlist.CUSTOM_DURATION)
+                        ? FocusDuration.accepts((String) chain.getArg(0)) : chain.proceed());
+        hook(showInput).setExceptionMode(ExceptionMode.PASSTHROUGH).intercept(chain -> {
+            Object result = chain.proceed();
+            Object fragment = chain.getThisObject();
+            TextView input = (TextView) inputField.get(fragment);
+            TextView error = (TextView) errorField.get(fragment);
+            FocusDuration.updateRange(input, error, input.getResources().getString(rangeString),
+                    isOptionEnabled(Allowlist.CUSTOM_DURATION));
+            return result;
+        });
+    }
+
     private synchronized SharedPreferences getPreferences() {
         if (remotePreferences == null) {
             try {
@@ -142,6 +189,11 @@ public final class FocusHooks extends XposedModule {
         return remotePreferences;
     }
 
+    private boolean isOptionEnabled(String key) {
+        SharedPreferences preferences = getPreferences();
+        return preferences != null && preferences.getBoolean(key, true);
+    }
+
     private Set<String> readPackages(Context context) {
         SharedPreferences preferences = getPreferences();
         return preferences != null && preferences.contains(Allowlist.PACKAGES)
@@ -151,17 +203,21 @@ public final class FocusHooks extends XposedModule {
     private boolean isAllowedForeground(Context context, String observedPackage) {
         long identity = Binder.clearCallingIdentity();
         try {
-            Set<String> selected = readPackages(context);
-            if (selected.isEmpty() || (observedPackage != null && !selected.contains(observedPackage))
-                    || !Allowlist.isActive(context)) {
+            if (!Allowlist.isActive(context)) {
                 return false;
             }
             String foreground = foregroundPackage(context);
-            return selected.contains(foreground)
-                    && (observedPackage == null || observedPackage.equals(foreground));
+            return (observedPackage == null || observedPackage.equals(foreground))
+                    && canKeepForeground(context, foreground);
         } finally {
             Binder.restoreCallingIdentity(identity);
         }
+    }
+
+    private boolean canKeepForeground(Context context, String pkg) {
+        return pkg != null && (readPackages(context).contains(pkg)
+                || (isOptionEnabled(Allowlist.PHONE_SHORTCUT)
+                        && pkg.equals(Allowlist.defaultDialer(context))));
     }
 
     @SuppressWarnings("deprecation")
@@ -240,7 +296,7 @@ public final class FocusHooks extends XposedModule {
                 session = 0;
                 main.removeCallbacks(onTime);
                 String foreground = foregroundPackage(context);
-                if (foreground != null && readPackages(context).contains(foreground)) {
+                if (canKeepForeground(context, foreground)) {
                     finishSession.invoke(null, context.getApplicationContext());
                 }
             } catch (ReflectiveOperationException | RuntimeException error) {

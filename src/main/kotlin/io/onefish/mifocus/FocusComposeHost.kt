@@ -2,6 +2,7 @@ package io.onefish.mifocus
 
 import android.content.Context
 import android.util.Log
+import android.view.Gravity
 import android.widget.FrameLayout
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Recomposer
@@ -35,7 +36,10 @@ internal class FocusComposeHost(
     private var runner: Job? = null
 
     init {
-        addView(composeView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(
+            composeView,
+            LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL),
+        )
     }
 
     override fun onAttachedToWindow() {
