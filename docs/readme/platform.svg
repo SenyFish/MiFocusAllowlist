@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="80" height="28" viewBox="0 0 80 28" role="img" aria-labelledby="title">
+  <title id="title">安卓 11+</title>
+  <path fill="#102435" d="M0 0h44v28H0z"/>
+  <path fill="#007965" d="M44 0h36v28H44z"/>
+  <g fill="#fff" text-anchor="middle" font-family="Verdana,Arial,'Microsoft YaHei',sans-serif" font-size="11" letter-spacing="0.6">
+    <text x="22" y="18">安卓</text>
+    <text x="62" y="18" font-weight="bold">11+</text>
+  </g>
+</svg>

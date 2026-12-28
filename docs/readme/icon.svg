@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" role="img" aria-labelledby="title">
+  <title id="title">小米专注白名单</title>
+  <path fill="#194F48" d="M24,1a23,23 0,1 0,0 46a23,23 0,1 0,0 -46"/>
+  <path fill="#E2F6EE" d="M12,14h11v3H15v8h-3zM36,14v11h-3v-8h-8v-3zM12,27h3v7h8v3H12zM33,27h3v10H25v-3h8zM19,25l3,3l7,-7l2,2l-9,9l-5,-5z"/>
+</svg>

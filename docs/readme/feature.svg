@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="119" height="28" viewBox="0 0 119 28" role="img" aria-labelledby="title">
+  <title id="title">LSPosed 101+</title>
+  <path fill="#102435" d="M0 0h75v28H0z"/>
+  <path fill="#92500B" d="M75 0h44v28H75z"/>
+  <g fill="#fff" text-anchor="middle" font-family="Verdana,Arial,'Microsoft YaHei',sans-serif" font-size="11" letter-spacing="0.6">
+    <text x="37.5" y="18">LSPOSED</text>
+    <text x="97" y="18" font-weight="bold">101+</text>
+  </g>
+</svg>
