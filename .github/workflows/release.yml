@@ -47,6 +47,8 @@ jobs:
     name: 签名与发布
     needs: build
     runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.publish.outputs.tag }}
     permissions:
       contents: write
     env:
@@ -94,6 +96,7 @@ jobs:
           sha256sum "$APK" | tee "$APK.sha256"
 
       - name: 发布到 GitHub Releases
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -114,3 +117,13 @@ jobs:
           **$APK** 的 SHA-256
 
           \`$digest\`"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  sync-lsposed:
+    name: 同步到 LSPosed
+    needs: release
+    uses: ./.github/workflows/sync-lsposed.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+    secrets:
+      LSPOSED_REPO_TOKEN: ${{ secrets.LSPOSED_REPO_TOKEN }}

@@ -40,7 +40,6 @@
 
 ## 适配要求
 
-
 | 项目 | 要求 |
 | --- | --- |
 | 系统 | Android 11 及以上，设备须带有小米设置 |
@@ -52,7 +51,7 @@
 
 ## 安装与使用
 
-1. 打开[最新版发布页][source-release]，在 **Assets** 中下载并安装 `PoJing-<版本名>.apk`，包名为 `io.github.senyfish.mifocus`。[LSPosed 模块仓库][module-release] 单独更新，版本可能不同。
+1. 从 [LSPosed 模块仓库][module-release]或[源码仓库][source-release]的 **Assets** 下载并安装 `PoJing-<版本名>.apk`。同一版本的两个下载入口提供相同的签名安装包，包名为 `io.github.senyfish.mifocus`。
 2. 在 LSPosed 中启用「破境」，确认作用域为「小米设置」，然后重启设备。
 3. 打开「破境」，在首页确认「LSP 连接状态」显示「已连接」。澎湃 OS 如提示「获取应用列表」，授权后可查看完整的系统应用和组件。
 4. 进入底部的「白名单」，点右上角的搜索按钮，按应用名或包名搜索。第一次可以勾选「计算器」，再点「保存」。开始专注后，要等本轮结束才能修改白名单。
@@ -105,7 +104,7 @@ Get-ChildItem -File -Filter 'PoJing-*.apk' | Get-FileHash -Algorithm SHA256 | Fo
 
 ## 从源码构建
 
-下载 [main 分支源码][source]，或在[发布页][source-release]下载对应版本的 **Source code**。准备好 JDK 21、Android SDK Platform 37.0 和 Build Tools 37.0.0，在项目根目录运行自带的 Gradle 9.7.0。指定 `-PlsposedRepo=true` 构建与发行版相同包名的 APK。
+下载 [main 分支源码][source]，或在[源码仓库的发布页][source-release]下载对应版本的 **Source code**。准备好 JDK 21、Android SDK Platform 37.0 和 Build Tools 37.0.0，在项目根目录运行自带的 Gradle 9.7.0。指定 `-PlsposedRepo=true` 构建与发行版相同包名的 APK。
 
 ```sh
 ./gradlew -PlsposedRepo=true testDebugUnitTest assembleRelease lintRelease
@@ -117,16 +116,23 @@ Get-ChildItem -File -Filter 'PoJing-*.apk' | Get-FileHash -Algorithm SHA256 | Fo
 
 <p align="right"><a href="#readme-top">返回顶部 ↑</a></p>
 
+<!-- source-only -->
 ## 自动发布
 
-每次推送到 `main`，[GitHub Actions][actions] 都会运行单元测试、构建 Release APK 并执行 Lint。通过后，独立的发布任务核对包名和 LSPosed 入口，签名并验证证书及 APK 对齐方式，随后将 APK 和同名的 `.sha256` 文件发布到[本仓库的 Releases][source-release]。工作流不会更新 LSPosed 模块仓库。
+每次推送到 `main`，[GitHub Actions][actions] 都会运行单元测试、构建 Release APK 并执行 Lint。通过后，发布任务核对包名和 LSPosed 入口，签名并验证证书及 APK 对齐方式，再将 APK 和同名的 `.sha256` 文件发布到[源码仓库][source-release]。
+
+发布成功后，[同步工作流][sync] 按本次标签下载已签名的 APK 和校验文件，复核版本、包名、签名和模块入口。它将原文件和发布说明同步到 [LSPosed 模块仓库][module-release]，并对比两边的文件摘要。手动发布的正式版也会触发同步，须使用相同的标签和文件命名规则。草稿和预发布版不会同步。
 
 - **版本**　以最后一次手动发布的 `18-0.14.3` 为基准，版本号和补丁号分别加上工作流运行编号 `N`。首次运行生成 `19-0.14.4`，标签格式为 `<版本号>-<版本名>`。失败后重跑沿用原编号，已发布的版本不会被覆盖。
 - **复现版本**　从发布页打开「构建记录」，将运行编号作为 `-PreleaseNumber=N` 传给 Gradle。不传时使用基准版本。未指定 `-PlsposedRepo=true` 的本地构建保留原包名 `io.onefish.mifocus` 和原版本，不能覆盖安装仓库版。
-- **签名**　只有签名步骤使用 Actions Secrets。`APK_KEYSTORE_BASE64` 保存经过 Base64 编码的单密钥 PKCS#12 文件，`APK_KEYSTORE_PASSWORD` 保存密钥库和私钥共用的密码。签名证书须与已发布的仓库版一致。
+- **签名**　签名步骤使用 `APK_KEYSTORE_BASE64` 和 `APK_KEYSTORE_PASSWORD`，分别保存经过 Base64 编码的单密钥 PKCS#12 文件和密钥库、私钥共用的密码。签名证书须与已发布的仓库版一致。
+- **模块说明**　同步最新正式版时，工作流会从对应标签的 README 提取使用说明，更新模块仓库的下载入口和源码链接。内容相同时不提交，补发旧版时保留新版说明。
+- **跨仓库授权**　在源码仓库的 Actions Secrets 中设置 `LSPOSED_REPO_TOKEN`，授予发布到 `Xposed-Modules-Repo/io.github.senyfish.mifocus` 的权限。只有写入模块仓库的步骤使用该凭据。
+- **补发**　如果源码已发布而同步失败，在 Actions 中重跑失败的作业，或手动运行[同步工作流][sync]并输入完整标签（例如 `20-0.14.5`）。补发沿用原 APK 和版本号。已有文件摘要不一致时任务会报错，不会覆盖文件。
 
 <p align="right"><a href="#readme-top">返回顶部 ↑</a></p>
 
+<!-- /source-only -->
 ## 反馈与致谢
 
 在 [Issues][issues] 反馈时，请写明设备型号、Android 版本、小米设置版本名和版本号、首页显示的 API 版本，以及复现步骤。如需附日志，请只保留与 `MiFocusAllowlist` 相关的片段并移除个人信息。
@@ -139,6 +145,7 @@ Get-ChildItem -File -Filter 'PoJing-*.apk' | Get-FileHash -Algorithm SHA256 | Fo
 [source-release]: https://github.com/SenyFish/MiFocusAllowlist/releases/latest
 [source]: https://github.com/SenyFish/MiFocusAllowlist/archive/refs/heads/main.zip
 [actions]: https://github.com/SenyFish/MiFocusAllowlist/actions/workflows/release.yml
+[sync]: https://github.com/SenyFish/MiFocusAllowlist/actions/workflows/sync-lsposed.yml
 [build]: build.gradle
 [rules]: proguard-rules.pro
 [entry]: src/main/resources/META-INF/xposed/java_init.list

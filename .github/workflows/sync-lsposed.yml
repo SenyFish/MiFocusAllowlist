@@ -1,0 +1,59 @@
+name: 同步 LSPosed 模块仓库
+
+on:
+  # GITHUB_TOKEN 创建的 Release 不会触发 release 事件，由发布任务直接调用。
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+    secrets:
+      LSPOSED_REPO_TOKEN:
+        required: true
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 源码仓库的正式版标签，例如 20-0.14.5
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-lsposed
+  queue: max
+
+jobs:
+  publish:
+    name: 校验并同步签名 APK
+    if: github.repository == 'SenyFish/MiFocusAllowlist' && !github.event.release.prerelease
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || 'main' }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: 下载源码仓库的正式版
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: ${{ runner.temp }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/lsposed.sh" download "$TAG"
+
+      - name: 核对签名、包名、版本及模块入口
+        working-directory: ${{ runner.temp }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/lsposed.sh" verify "$TAG"
+
+      - name: 发布到 Xposed-Modules-Repo
+        env:
+          GH_TOKEN: ${{ secrets.LSPOSED_REPO_TOKEN }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          : "${GH_TOKEN:?缺少源码仓库的 Actions Secret LSPOSED_REPO_TOKEN}"
+          bash "$GITHUB_WORKSPACE/.github/scripts/lsposed.sh" publish "$TAG"
