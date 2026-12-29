@@ -8,7 +8,6 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Resources;
 import android.os.Binder;
@@ -32,8 +31,6 @@ import io.github.libxposed.api.error.XposedFrameworkError;
 
 public final class FocusHooks extends XposedModule {
     private static final String ROOT = Allowlist.TARGET + ".usagestats.";
-    private static final String VERSION_NAME = "16.3.260120.00";
-    private static final long VERSION_CODE = 260120300L;
     private static final String TAG = "MiFocusAllowlist";
 
     private String processName;
@@ -57,7 +54,7 @@ public final class FocusHooks extends XposedModule {
                 Object result = chain.proceed();
                 Context context = (Context) chain.getArg(0);
                 if (Allowlist.TARGET.equals(context.getPackageName())) {
-                    installForVersion(context, param.getClassLoader());
+                    installExtensions(context, param.getClassLoader());
                 }
                 return result;
             });
@@ -66,17 +63,15 @@ public final class FocusHooks extends XposedModule {
         }
     }
 
-    private void installForVersion(Context context, ClassLoader loader) {
+    private void installExtensions(Context context, ClassLoader loader) {
         try {
-            PackageInfo info = context.getPackageManager().getPackageInfo(Allowlist.TARGET, 0);
-            if (info.getLongVersionCode() != VERSION_CODE || !VERSION_NAME.equals(info.versionName)) {
-                log(Log.INFO, TAG, "跳过小米设置版本 " + info.versionName + " / "
-                        + info.getLongVersionCode());
-                return;
+            MiSettingsVersion version = MiSettingsVersion.installed(context.getPackageManager());
+            if (!MiSettingsVersion.VERIFIED.equals(version)) {
+                log(Log.WARN, TAG, "小米设置版本未经验证，继续尝试加载 " + version);
             }
             install(context, loader);
             installCustomDuration(loader);
-            log(Log.INFO, TAG, "已加载小米设置 " + VERSION_NAME);
+            log(Log.INFO, TAG, "已加载小米设置 " + version);
         } catch (PackageManager.NameNotFoundException | ReflectiveOperationException
                 | RuntimeException | LinkageError error) {
             log(Log.ERROR, TAG, "无法安装专注模式扩展，请核对目标版本", error);

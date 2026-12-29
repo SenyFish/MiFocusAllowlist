@@ -17,6 +17,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -24,6 +28,8 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
@@ -43,6 +49,7 @@ class LauncherActivity : ComponentActivity() {
     private val module: ModuleApplication
         get() = application as ModuleApplication
 
+    private var versionWarning by mutableStateOf<MiSettingsVersion?>(null)
     private var showCatalogRationale by mutableStateOf(false)
     private var catalogVisible = false
     private var catalogStale = true
@@ -111,7 +118,26 @@ class LauncherActivity : ComponentActivity() {
                     onOptionChange = ::saveOption,
                     onThemeChange = ::saveTheme,
                 )
-                if (showCatalogRationale) {
+                val version = versionWarning
+                if (version != null) {
+                    AlertDialog(
+                        onDismissRequest = ::dismissVersionWarning,
+                        title = { Text("小米设置版本未经验证") },
+                        text = {
+                            Column(
+                                modifier = Modifier.verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Text("白名单、自定义时长等功能可能失效。")
+                                Text("当前版本\n$version")
+                                Text("已验证版本\n${MiSettingsVersion.VERIFIED}")
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = ::dismissVersionWarning) { Text("继续使用") }
+                        },
+                    )
+                } else if (showCatalogRationale) {
                     AlertDialog(
                         onDismissRequest = { showCatalogRationale = false },
                         title = { Text("获取应用列表") },
@@ -144,6 +170,33 @@ class LauncherActivity : ComponentActivity() {
 
     override fun onPostResume() {
         super.onPostResume()
+        versionWarning = pendingVersionWarning()
+        if (versionWarning == null) promptForCatalogAccessOnce()
+    }
+
+    private fun pendingVersionWarning(): MiSettingsVersion? {
+        val version = try {
+            MiSettingsVersion.installed(packageManager)
+        } catch (_: PackageManager.NameNotFoundException) {
+            Log.w(TAG, "未找到小米设置，无法核对版本")
+            return null
+        } catch (error: SecurityException) {
+            Log.w(TAG, "小米设置版本读取被拒绝", error)
+            return null
+        }
+        return version.takeUnless {
+            it == MiSettingsVersion.VERIFIED || it.key() == appearance.getString(ACKNOWLEDGED_VERSION, null)
+        }
+    }
+
+    private fun dismissVersionWarning() {
+        val version = versionWarning ?: return
+        appearance.edit { putString(ACKNOWLEDGED_VERSION, version.key()) }
+        versionWarning = null
+        promptForCatalogAccessOnce()
+    }
+
+    private fun promptForCatalogAccessOnce() {
         if (appearance.getBoolean(CATALOG_PERMISSION_PROMPTED, false)) return
         appearance.edit { putBoolean(CATALOG_PERMISSION_PROMPTED, true) }
         if (state.needsAppListPermission) requestAppListPermission()
@@ -405,6 +458,7 @@ class LauncherActivity : ComponentActivity() {
         const val ROOT_GRANTED = "FOCUS_RESTART_ROOT_GRANTED"
         const val TAG = "MiFocusAllowlist"
         const val APP_LIST_PERMISSION = "com.android.permission.GET_INSTALLED_APPS"
+        const val ACKNOWLEDGED_VERSION = "acknowledged_misettings_version"
         const val CATALOG_PERMISSION_PROMPTED = "catalog_permission_prompted"
         const val DRAFT = "draft"
         const val SAVED = "saved"

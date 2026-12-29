@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.PermissionInfo
 import android.content.pm.ResolveInfo
@@ -261,16 +262,101 @@ class EditorRegressionTest {
         }
     }
 
-    @Suppress("DEPRECATION")
+    private fun installMiSettings(name: String?, code: Long) {
+        shadowOf(app.packageManager).installPackage(PackageInfo().apply {
+            packageName = Allowlist.TARGET
+            versionName = name
+            longVersionCode = code
+        })
+    }
+
     @Test
-    fun denialExplanationCanBeCancelledAndGrantReloadsOnlyOnce() {
+    fun miSettingsWarningSkipsVerifiedAndMissingPackages() {
+        ActivityScenario.launch(LauncherActivity::class.java).use { scenario ->
+            ui.onNodeWithText("小米设置版本未经验证").assertDoesNotExist()
+            scenario.moveToState(Lifecycle.State.CREATED)
+            installMiSettings("16.3.260120.00", 260120300L)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            ui.onNodeWithText("小米设置版本未经验证").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun miSettingsWarningAllowsSavingAndRemembersOnlyTheAcknowledgedVersion() {
+        installMiSettings("16.3.260120.01", 260120300L)
+        install(1)
+        bind()
+        ActivityScenario.launch(LauncherActivity::class.java).use { scenario ->
+            ui.onNodeWithText("小米设置版本未经验证").assertIsDisplayed()
+            ui.onNodeWithText("16.3.260120.01（260120300）", substring = true).assertIsDisplayed()
+            ui.onNodeWithText("16.3.260120.00（260120300）", substring = true).assertIsDisplayed()
+            scenario.recreate()
+            ui.onNodeWithText("继续使用").performClick()
+            ui.onNodeWithText("小米设置版本未经验证").assertDoesNotExist()
+            ui.onNodeWithText("白名单").performClick()
+            waitForRow(0)
+            row(0).performClick()
+            ui.onNodeWithText("保存").performClick()
+            ui.waitForIdle()
+            assertEquals(setOf(pkg(0)), prefs.getStringSet(Allowlist.PACKAGES, null))
+        }
+        ActivityScenario.launch(LauncherActivity::class.java).use { scenario ->
+            ui.onNodeWithText("小米设置版本未经验证").assertDoesNotExist()
+            scenario.moveToState(Lifecycle.State.CREATED)
+            installMiSettings("16.3.260120.01", 260120301L)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            ui.onNodeWithText("16.3.260120.01（260120301）", substring = true).assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun miSettingsWarningUsesTheFullCodeAndHandlesAMissingName() {
+        val code = (1L shl 32) + 260120300L
+        installMiSettings("16.3.260120.00", code)
+        ActivityScenario.launch(LauncherActivity::class.java).use { scenario ->
+            ui.onNodeWithText("16.3.260120.00（$code）", substring = true).assertIsDisplayed()
+            ui.onNodeWithText("继续使用").performClick()
+            scenario.moveToState(Lifecycle.State.CREATED)
+            installMiSettings(null, code)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            ui.onNodeWithText("未知版本名（$code）", substring = true).assertIsDisplayed()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun installAppListPermission(): String {
         val permission = "com.android.permission.GET_INSTALLED_APPS"
-        val pm = shadowOf(app.packageManager)
-        pm.addPermissionInfo(PermissionInfo().apply {
+        shadowOf(app.packageManager).addPermissionInfo(PermissionInfo().apply {
             name = permission
             packageName = "com.lbe.security.miui"
             protectionLevel = PermissionInfo.PROTECTION_DANGEROUS
         })
+        return permission
+    }
+
+    @Test
+    fun miSettingsWarningPrecedesFirstAppListPermissionRequest() {
+        installMiSettings("16.3.260120.00", 260120301L)
+        val permission = installAppListPermission()
+        ActivityScenario.launch(LauncherActivity::class.java).use { scenario ->
+            ui.onNodeWithText("小米设置版本未经验证").assertIsDisplayed()
+            scenario.onActivity { assertNull(shadowOf(it).lastRequestedPermission) }
+            ui.onNodeWithText("继续使用").performClick()
+            scenario.onActivity { activity ->
+                val request = shadowOf(activity).lastRequestedPermission
+                assertEquals(listOf(permission), request.requestedPermissions.toList())
+            }
+            scenario.recreate()
+            ui.onNodeWithText("小米设置版本未经验证").assertDoesNotExist()
+            scenario.onActivity { assertNull(shadowOf(it).lastRequestedPermission) }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    @Test
+    fun denialExplanationCanBeCancelledAndGrantReloadsOnlyOnce() {
+        val permission = installAppListPermission()
+        val pm = shadowOf(app.packageManager)
         install(1)
         bind()
         ActivityScenario.launch(LauncherActivity::class.java).use { scenario ->
