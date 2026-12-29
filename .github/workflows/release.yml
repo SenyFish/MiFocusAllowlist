@@ -1,0 +1,116 @@
+name: 构建并发布
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: release-main
+  queue: max
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: 测试与构建
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: 运行单元测试、构建仓库版并检查 Lint
+        run: |
+          ./gradlew -Dorg.gradle.jvmargs=-Xmx2g -PlsposedRepo=true -PreleaseNumber="$GITHUB_RUN_NUMBER" \
+            testDebugUnitTest assembleRelease lintRelease
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-apk
+          path: build/lsposed/outputs/apk/release/MiFocusAllowlist-release-unsigned.apk
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  release:
+    name: 签名与发布
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      UNSIGNED: MiFocusAllowlist-release-unsigned.apk
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-apk
+
+      - name: 核对包名、版本和 LSPosed 入口
+        run: |
+          echo "$ANDROID_HOME/build-tools/37.0.0" >> "$GITHUB_PATH"
+          summary=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" apk summary "$UNSIGNED")
+          echo "$summary"
+          read -r package code version <<< "$summary"
+          [[ "$package" == io.github.senyfish.mifocus ]]
+          [[ "$code" =~ ^[1-9][0-9]*$ && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          unzip -p "$UNSIGNED" META-INF/xposed/java_init.list | tr -d '\r' | grep -Fx 'io.onefish.mifocus.FocusHooks'
+          unzip -p "$UNSIGNED" META-INF/xposed/scope.list | tr -d '\r' | grep -Fx 'com.xiaomi.misettings'
+          {
+            echo "CODE=$code"
+            echo "VERSION=$version"
+            echo "APK=PoJing-$version.apk"
+          } >> "$GITHUB_ENV"
+
+      - name: 使用发布证书签名
+        env:
+          APK_KEYSTORE_BASE64: ${{ secrets.APK_KEYSTORE_BASE64 }}
+          APK_KEYSTORE_PASSWORD: ${{ secrets.APK_KEYSTORE_PASSWORD }}
+        run: |
+          umask 077
+          keystore=$(mktemp "$RUNNER_TEMP/signing.XXXXXXXX")
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "${APK_KEYSTORE_BASE64:?缺少 APK_KEYSTORE_BASE64}" | base64 --decode > "$keystore"
+          unset APK_KEYSTORE_BASE64
+          apksigner sign --ks "$keystore" --ks-type PKCS12 --ks-pass env:APK_KEYSTORE_PASSWORD \
+            --key-pass env:APK_KEYSTORE_PASSWORD --v4-signing-enabled false --out "$APK" "$UNSIGNED"
+
+      - name: 验证签名、对齐和文件摘要
+        env:
+          CERT_SHA256: b68d1aedcfb01c88656322ecb81b937ec930f60a295a3e561424f596d238083e
+        run: |
+          apksigner verify --print-certs "$APK" | grep -F "certificate SHA-256 digest: $CERT_SHA256"
+          zipalign -c -P 16 4 "$APK"
+          sha256sum "$APK" | tee "$APK.sha256"
+
+      - name: 发布到 GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$CODE-$VERSION"
+          latest=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          # 重跑旧任务时保留版本号更高的最新版。
+          make_latest=true
+          if [[ "$latest" =~ ^([0-9]+)- ]] && (( BASH_REMATCH[1] > CODE )); then
+            make_latest=false
+          fi
+          read -r digest _ < "$APK.sha256"
+          gh release create "$tag" "$APK" "$APK.sha256" -R "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "$VERSION" --latest="$make_latest" --generate-notes \
+            --notes "破境 $VERSION（版本号 $CODE）
+
+          [安装与使用]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY#安装与使用) · [对应源码]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA) · [构建记录]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)
+
+          **$APK** 的 SHA-256
+
+          \`$digest\`"

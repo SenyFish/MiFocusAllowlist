@@ -8,6 +8,9 @@ if (!(lsposedRepo in ['true', 'false'])) {
     throw new GradleException('lsposedRepo must be true or false')
 }
 
+// Each main push advances the public build from the last manual release (18-0.14.3).
+def releaseNumber = lsposedRepo == 'true' ? providers.gradleProperty('releaseNumber').getOrElse('0').toInteger() : 0
+
 // Keep Kotlin's incremental classes and both APKs separate when switching application IDs.
 if (lsposedRepo == 'true') {
     layout.buildDirectory.set(layout.projectDirectory.dir('build/lsposed'))
@@ -22,8 +25,8 @@ android {
         buildConfigField 'boolean', 'LSPOSED_REPO', lsposedRepo
         minSdk 30
         targetSdk 34
-        versionCode 18
-        versionName '0.14.3'
+        versionCode = 18 + releaseNumber
+        versionName = "0.14.${3 + releaseNumber}"
     }
 
     buildTypes {
